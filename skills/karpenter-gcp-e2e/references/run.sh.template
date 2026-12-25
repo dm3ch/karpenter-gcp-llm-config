@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+# Run-local launcher for the karpenter-gcp E2E skill. Copy to <artifact-dir>/run.sh and launch it as
+#   tmux new-session -d -s e2e-pr<N> "direnv exec <main-checkout> env A=<artifact-dir> WT=<worktree> \
+#     DEPLOY=1 SELECTION=standard PROCS=20 FOCUS= bash <artifact-dir>/run.sh; echo done > <artifact-dir>/tmux-done; sleep 5"
+# DEPLOY=1  inspected hack/e2e-deploy.sh (cleans labeled E2E resources, pushes image, helm upgrade), then tests.
+# DEPLOY=0  tests only; refuses to run unless the deployed image tag is e2e-<8-char source SHA>. Use for focused reruns of the same head.
+# FOCUS     optional Ginkgo --focus regex (focused rerun); keep SELECTION=standard unless a feature directory is enough.
+# Artifacts: stage, source-sha, deploy.{log,exit}, rollout.{log,exit}, runner.{log,exit}, exit-code, report.md, deployed-image.private.
+set -uo pipefail
+: "${A:?}" "${WT:?}" "${DEPLOY:?}" "${SELECTION:=standard}" "${PROCS:=20}"
+cd "$WT" || exit 1
+unset RELEASE_VERSION
+export E2E_PREFIX E2E_REGION
+git rev-parse HEAD > "$A/source-sha"
+fail() { echo "$1" > "$A/stage"; echo "$2" > "$A/exit-code"; exit "$2"; }
+
+if [ "$DEPLOY" = 1 ]; then
+  echo deploy > "$A/stage"
+  ./hack/e2e-deploy.sh 2>&1 | tee "$A/deploy.log"
+  dst=${PIPESTATUS[0]}; echo "$dst" > "$A/deploy.exit"
+  [ "$dst" -eq 0 ] || fail deploy-failed "$dst"
+  echo verify > "$A/stage"
+  kubectl -n karpenter-system rollout status deploy/karpenter --timeout=5m 2>&1 | tee "$A/rollout.log"
+  rst=${PIPESTATUS[0]}; echo "$rst" > "$A/rollout.exit"
+  [ "$rst" -eq 0 ] || fail rollout-failed "$rst"
+fi
+echo verify > "$A/stage"
+kubectl -n karpenter-system get deploy karpenter -o jsonpath='{.spec.template.spec.containers[0].image}{"\n"}' > "$A/deployed-image.private" 2>&1
+grep -q "e2e-$(git rev-parse --short=8 HEAD)" "$A/deployed-image.private" || fail image-does-not-match-source 3
+
+echo tests > "$A/stage"
+# Same environment and runner invocation as 'make e2e-tests', plus optional Ginkgo --focus.
+focus=(); [ -n "${FOCUS:-}" ] && focus=(--focus="$FOCUS")
+PROJECT_ID="$E2E_PROJECT_ID" CLUSTER_NAME="${E2E_PREFIX}-cluster" CLUSTER_LOCATION="$E2E_LOCATION" \
+PODS_RANGE_NAME="${E2E_PREFIX}-pods" SMALL_PODS_RANGE_NAME="${E2E_PREFIX}-pods-small" LARGE_PODS_RANGE_NAME="${E2E_PREFIX}-pods-large" \
+RESOURCE_MANAGER_TAG_KEY="${E2E_PREFIX}-tag" KARPENTER_NAMESPACE= KARPENTER_DEPLOYMENT= \
+go run ./hack/e2e-runner --selection="$SELECTION" --report="$A/report.md" --lock-id= --release-version= \
+  -- --procs="$PROCS" --timeout=2h -v "${focus[@]}" 2>&1 | tee "$A/runner.log"
+rst=${PIPESTATUS[0]}; echo "$rst" > "$A/runner.exit"
+echo finished > "$A/stage"; echo "$rst" > "$A/exit-code"; exit "$rst"
