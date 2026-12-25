@@ -1,11 +1,23 @@
 ---
 name: karpenter-gcp-e2e
-description: Run explicitly approved GCP E2Es for a PR and/or release. Inspect and authorize deployment side effects including cleanup, deploy the exact source/release, then use e2e-runner with standard selection and 20 workers. Publish/replace the PR report only with explicit posting approval.
+description: Run explicitly approved GCP E2Es for a PR and/or release ("run/rerun e2e for PR N", "focused rerun", "update the e2e comment"). Inspect and authorize deployment side effects including cleanup, deploy the exact source/release, then use e2e-runner with standard selection and 20 workers. Supports tests-only focused reruns of a failed spec and one combined results table. Publish/replace the PR report only with explicit posting approval.
 ---
 
 # Karpenter GCP E2E
 
 Paths below are **provider-root-relative**, not this skill directory; `.pi/` is a separate Git repository. Links are skill-relative.
+
+## Quick start (the usual request: "run / rerun e2e for PR N")
+
+Defaults, so the user need not re-explain. Everything below still obeys the consent rules in sections 1–5.
+
+1. **Resolve without asking:** PR head SHA (`gh pr view N --json headRefOid`), worktree `.worktree/pr-<N>-e2e-<sha8>` (`git worktree add --detach`; record dirty state), target from the main checkout's `.envrc` (`direnv exec <main-checkout> …`: `E2E_PREFIX`, `E2E_PROJECT_ID`, `E2E_LOCATION`, `E2E_REGION`), selection `standard`, 20 workers, artifact dir `.pi/e2e-results/<YYYYMMDD-HHMMSS>-pr-<N>[-focused]/`, tmux session `e2e-pr<N>`. Tools: `tmux`, `direnv`, `ko`, `helm`, `gh`.
+2. **Check read-only first:** no process or Lease holder (`kubectl -n karpenter-system get lease karpenter-e2e-tests`; a holder whose process is gone and whose `renewTime` is older than the 600s lease is stale, report it), no leftover NodeClaims/NodePools/GCENodeClasses, deployed image tag (`kubectl -n karpenter-system get deploy karpenter -o jsonpath=…`), PR head unchanged, `.greptile` threads open on the head.
+3. **Ask consent once**, in one `ask_questions` call (question text must be ≤ 500 chars; put details in option descriptions): *run (deploy + embedded cleanup + image push + helm upgrade + standard/20), run and also post report, do not run*. Reuse that answer for later same-scope steps; a new head, a different target or a broader scope needs a new answer.
+4. **Launch** with [references/run.sh.template](references/run.sh.template) (`DEPLOY=1`), detached in tmux; poll with sleeps ≤ 5 minutes per call (the image push alone can take ~10 minutes). Report the session name and artifact paths.
+5. **Focused rerun of failed specs** ("rerun the failed one"): when the deployed image tag is `e2e-<sha8>` of the unchanged head, no redeploy or cleanup is needed: use `DEPLOY=0 FOCUS='<spec regex>'` and `SELECTION=<the failing feature dir, e.g. provisioning>`; the template refuses to run if the image does not match. Check the Lease is free first. A changed head always needs `DEPLOY=1` and a full run.
+6. **Report once:** build **one** results table with `python3 -I scripts/combine_reports.py <initial>/report.md <rerun>/report.md > table.md` (per-suite rows, rerun results replace the initial failures, a `Run` column says `initial + rerun (n specs)`, total row; `TOTALS p f s` on stderr). Put the headline (`✅ P passed, F failed (P+F specs ran; S skipped)`), tested SHA, initial and rerun scope, the cause of any failure, controller-log findings and residuals above the table; do not add a second table. Update the existing owned marker comment (section 5) instead of posting another. Count specs ran as passed+failed, not Ginkgo's "of N" (it includes filtered specs).
+7. **Judge failures honestly:** a client-side network error (`EOF`, TLS handshake timeout from the test machine) is not a controller error, but say the run is combined/unconfirmed until rerun; never retry silently. When a new open review finding changes controller code, a running E2E on the old head is stale: ask before cancelling it (graceful `tmux send-keys C-c`; check for a stale Lease and leftover NodeClaims afterwards) and rerun on the final head.
 
 ## 1. Confirm scope and side effects
 
