@@ -6,8 +6,10 @@ Root `AGENTS.md` symlinks here, in the separate `.pi/` Git repository. Commands 
 
 ## Hard constraints
 
-- Never push to canonical `origin`. Push only to an explicitly authorized user fork; no push or publication without user approval. Open PRs as **draft**.
+- Never push to canonical `origin`: its push URL stays `no_push` (check `git remote -v`; restore with `git remote set-url --push origin no_push`). Treat other non-fork remotes (e.g. `security-csr`) the same unless explicitly directed. The only exception is the maintainer-approved release process (`RELEASE.md`, `.pi/skills/karpenter-gcp-release/SKILL.md`): push only the `release-X.Y` branch or `vX.Y.Z` tag it names, using the explicit canonical URL from `RELEASE.md`, and never use that URL for anything else.
+- Committing and pushing feature branches to the user's fork (`dm3ch`) is pre-authorized, including `--force-with-lease` after rebasing or amending your own branch; never plain `--force`, and never push the fork's `main` or release branches. Opening a PR, editing its title/body, marking it ready, or posting anything still needs approval. Open PRs as **draft**.
 - Never post comments, issues, review requests, maintainer pings, or other human-directed messages without explicit approval. An E2E request alone is not permission to post its report.
+- Exception: when the user approves opening a PR, that approval includes posting one new comment with the `/kind <kind>` Prow command on that PR (matching the PR body's kind) so the label is applied. It covers only that comment, on PRs you opened, and nothing else; do not add other commands (`/area`, `/label`, `/lgtm`, `/approve`, `/hold`) or text.
 - Live GCP/Kubernetes/IAM/Terraform changes require explicit approval for the operation and target environment. Implementation/PR approval is not deployment, cleanup, reconciliation, or E2E approval. Deployment scripts can include cleanup: inspect their side effects before requesting consent.
 - Never print, copy, summarize publicly, or commit credentials, service-account JSON, kubeconfigs, or sensitive environment identifiers/project IDs.
 - Preserve GPG signing and hooks/checks. Stop for interactive signing help if needed; never bypass them without exact user authorization.
@@ -69,4 +71,6 @@ E2E infrastructure is persistent: `make e2e-setup` and `e2e-teardown` are retire
 
 Significant architecture/API/operator-visible changes need a proposal using `proposals/0000-template.md` and `CONTRIBUTING.md`. Align docs, examples, charts, and `MIGRATION.md` with approved behavior.
 
-Before authorized publication, rebase onto the latest target branch and rerun applicable checks. Follow `.github/PULL_REQUEST_TEMPLATE.md` and issue templates exactly: all required fields, appropriate `/kind`, honest docs/migration checklist, and `N/A` rather than a dangling `Fixes #`. No unsolicited comments or maintainer pings.
+Before pushing a branch or publishing a PR, rebase onto the latest target branch and rerun applicable checks. Follow `.github/PULL_REQUEST_TEMPLATE.md` and issue templates exactly: all required fields, appropriate `/kind`, honest docs/migration checklist, and `N/A` rather than a dangling `Fixes #`. No unsolicited comments or maintainer pings.
+
+AI disclosure (CONTRIBUTING.md, "AI-assisted contributions"; follows Kubernetes AI guidance): every PR, issue or comment drafted with agent help must tick the AI box under "Special notes for your reviewer" truthfully (or state the use in the body when the template lacks it); never silently omit it. Do **not** add `Assisted-by`, `Co-authored-by`, `Co-developed-by` or other AI trailers to commits. Never post AI-written replies to reviewers as the user; draft them locally for the user to review and post.
